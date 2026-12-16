@@ -5,153 +5,138 @@
 ![Gemini](https://img.shields.io/badge/Gemini-Code%20Review-4285F4?logo=googlegemini&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-Standard%20Library-3776AB?logo=python&logoColor=white)
 
-Integração multiagente para desenvolvimento de software utilizando **ChatGPT como desenvolvedor**, **Gemini como revisor de código e arquitetura** e **GitHub Actions como orquestrador**.
+Use **ChatGPT** to draft a change, then get a second opinion from **Gemini** on the pull request. **GitHub Actions** sends Gemini the diff and the project's architecture guidelines, then posts a review in the PR conversation.
 
-O objetivo é automatizar a abertura e a revisão de Pull Requests sem depender do Codex, da OpenAI API, do Gemini Code Assist ou de um servidor próprio. O fluxo pode ser utilizado com o ChatGPT convencional e a franquia gratuita da Gemini API, respeitando os limites de cada serviço.
+You decide which findings to address, run the tests, and merge the change. The workflow never calls ChatGPT or the OpenAI API. You can use it with code written by hand or with any coding assistant.
 
-## Sumário
+**Already using this repository?** Add the [Gemini API key](#2-add-your-gemini-api-key), check the [architecture guidelines](docs/ARCHITECTURE.md), and [open a test PR](#test-the-integration). The repository includes the review workflow. To have GitHub open PRs for you as well, install the [optional auto-PR workflow](#6-automate-pull-request-creation-optional).
 
-- [Como funciona](#como-funciona)
-- [Pré-requisitos e custos](#pré-requisitos-e-custos)
-- [Estrutura do repositório](#estrutura-do-repositório)
-- [Configuração inicial](#configuração-inicial)
-- [Testando a integração](#testando-a-integração)
-- [Fluxo de desenvolvimento](#fluxo-de-desenvolvimento)
-- [Como funciona a revisão](#como-funciona-a-revisão)
+## Contents
+
+- [How it works](#how-it-works)
+- [Requirements and costs](#requirements-and-costs)
+- [Repository layout](#repository-layout)
+- [Setup](#setup)
+- [Test the integration](#test-the-integration)
+- [Day-to-day development](#day-to-day-development)
+- [What Gemini reviews](#what-gemini-reviews)
 - [Troubleshooting](#troubleshooting)
-- [Segurança e limitações](#segurança-e-limitações)
+- [Security and limitations](#security-and-limitations)
 - [Roadmap](#roadmap)
+- [References](#references)
 
-## Como funciona
+## How it works
 
 ```mermaid
 flowchart TD
-    A[Desenvolvedor define requisitos] --> B[ChatGPT desenvolve o código]
-    B --> C[Aplicação local, commit e push]
-    C --> D[GitHub Actions: auto-pr]
-    D --> E{PR aberta para a branch?}
-    E -->|Não| F[Criar Pull Request]
-    E -->|Sim| G[Atualizar PR existente]
-    F --> H[GitHub Actions: gemini-review]
-    G --> H
-    I[ARCHITECTURE.md na branch base] --> H
-    H --> J[Gemini API analisa diff e arquitetura]
-    J --> K[Publicar relatório na PR]
-    K --> L{Revisão humana e testes}
-    L -->|Corrigir| B
-    L -->|Aprovar| M[Merge manual na main]
+    A["Describe the change to ChatGPT"] --> B["Apply and test the code locally"]
+    B --> C["Commit and push the branch"]
+    C --> D{"Is a PR already open?"}
+    D -->|No| E["Open a PR manually or via auto-pr"]
+    D -->|Yes| F["Update the existing PR"]
+    E --> G["GitHub Actions retrieves the PR diff"]
+    F --> G
+    G --> H["Gemini reviews the changes"]
+    I["ARCHITECTURE.md from the base commit"] --> H
+    H --> J["GitHub Actions posts a PR comment"]
+    J --> K{"Human review and tests"}
+    K -->|Changes needed| B
+    K -->|Ready| L["Merge manually"]
 ```
 
-| Componente | Responsabilidade |
+| Component | Responsibility |
 | --- | --- |
-| ChatGPT | Interpretar requisitos, gerar código e preparar correções. |
-| Desenvolvedor | Aplicar mudanças, criar branches, realizar push e decidir sobre o merge. |
-| GitHub | Versionamento, Pull Requests e histórico de revisões. |
-| GitHub Actions | Abertura automática da PR e execução das revisões. |
-| Gemini API | Analisar o diff com base nas regras de arquitetura e publicar feedback por meio do workflow. |
-| `docs/ARCHITECTURE.md` | Fonte compartilhada de regras arquiteturais. |
+| Developer | Define requirements, apply changes, run tests, and decide when to merge. |
+| ChatGPT | Draft code and suggest fixes based on the context you provide. |
+| GitHub | Track commits, pull requests, and review history. |
+| GitHub Actions | Collect review context, call Gemini, and publish the report. Optionally open PRs on push. |
+| Gemini API | Evaluate the diff against the architecture guidelines and suggest changes. |
+| `docs/ARCHITECTURE.md` | Define the rules Gemini should apply to the code. |
 
-A automação começa no **push**. Um commit apenas local não dispara o GitHub Actions. Uma PR aberta é reutilizada pelos pushes seguintes na mesma branch.
+A local commit alone does not trigger a review. Open a non-draft PR from a branch in the same repository. Each subsequent push to that branch triggers a fresh review of the updated PR.
 
-## Pré-requisitos e custos
+## Requirements and costs
 
-- Conta no GitHub e um repositório com branch base `main`.
-- Git instalado localmente e, opcionalmente, VS Code.
-- Conta Google com acesso ao [Google AI Studio](https://aistudio.google.com/).
-- Uma API key da Gemini API e um fine-grained personal access token do GitHub.
-- GitHub Actions habilitado no repositório.
-- Acesso ao ChatGPT (a assinatura Plus é opcional para este fluxo).
+- A GitHub repository with GitHub Actions enabled. The examples use `main` as the base branch.
+- Git installed locally. You can use any editor.
+- A Google account with access to [Google AI Studio](https://aistudio.google.com/) and a Gemini API key.
+- Access to ChatGPT if you want help writing or revising code.
+- A fine-grained GitHub personal access token (PAT) only if you enable automatic PR creation.
 
-Não é necessário instalar Python ou GitHub CLI localmente para os workflows: ambos são utilizados no runner hospedado pelo GitHub. O script de revisão utiliza apenas a biblioteca padrão do Python.
+Python and the GitHub CLI run on the GitHub-hosted runner. The review script uses only the Python standard library. You can use this setup without a local Python installation, a dedicated server, Codex, Gemini Code Assist, or a ChatGPT Plus subscription.
 
-O custo adicional pode ser zero enquanto o modelo escolhido estiver disponível na franquia gratuita do Gemini e o consumo de GitHub Actions estiver dentro da franquia da conta. Não há garantia de uso ilimitado. Confira [Gemini API — Pricing](https://ai.google.dev/gemini-api/docs/pricing), [Rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) e [GitHub Actions billing](https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions) antes de utilizar.
+Costs depend on model availability, API usage, and your GitHub Actions allowance. Check [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), and [GitHub Actions billing](https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions) before enabling the workflow.
 
-## Estrutura do repositório
+## Repository layout
 
-Copie os arquivos abaixo para a raiz do seu projeto, mantendo os arquivos de código existentes:
+| Path | Purpose |
+| --- | --- |
+| [`.github/workflows/gemini-review.yaml`](.github/workflows/gemini-review.yaml) | Runs the review and posts the result. |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Supplies the project rules for each review. |
+| `.github/workflows/auto-pr.yaml` | Optional. Create this file from the [template in step 6](#6-automate-pull-request-creation-optional). |
 
-```text
-seu-projeto/
-├── .github/
-│   └── workflows/
-│       ├── auto-pr.yaml
-│       └── gemini-review.yaml
-├── docs/
-│   └── ARCHITECTURE.md
-├── README.md
-└── ... (código e testes do projeto)
-```
+To add the review to another project, copy the first two files into the same paths at the repository root. Keep your existing source code and tests. The workflow calls the Gemini API directly, so you can skip creating a `.gemini/` directory.
 
-Se estiver montando a estrutura manualmente no PowerShell, execute na raiz do repositório:
+To create the directories in PowerShell, run this command from the repository root.
 
 ```powershell
 New-Item -ItemType Directory -Force -Path ".github/workflows", "docs"
 ```
 
-Os dois workflows e a documentação estão incluídos neste guia, em blocos expansíveis nas etapas abaixo, e também podem ser distribuídos como arquivos separados. Não é necessário criar uma pasta `.gemini/`: a integração usa diretamente a Gemini API.
+## Setup
 
-## Configuração inicial
+### 1. Configure Git
 
-### 1. Configurar o Git
-
-Se ainda não tiver configurado a identidade dos commits:
+If you haven’t set your Git identity, use the email address associated with your GitHub account or your GitHub `noreply` address.
 
 ```powershell
-git config --global user.name "Seu Nome"
-git config --global user.email "seu-email@exemplo.com"
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
 ```
 
-Use o e-mail associado ao GitHub ou seu endereço `noreply` do GitHub. Entre na pasta do repositório clonado e confirme:
+From the cloned repository, check your working directory.
 
 ```powershell
 git status
 ```
 
-Se aparecer `not a git repository`, navegue até a pasta correta. Não execute `git init` na pasta que contém todos os seus repositórios.
+If Git reports `not a git repository`, switch to the project directory. Avoid running `git init` in the parent directory that holds all your repositories.
 
-### 2. Criar a API key do Gemini
+### 2. Add your Gemini API key
 
-1. Acesse [Google AI Studio — API Keys](https://aistudio.google.com/apikey).
-2. Entre com sua conta Google e crie uma API key (`Create API Key`).
-3. No GitHub, abra seu repositório e acesse **Settings → Secrets and variables → Actions**.
-4. Clique em **New repository secret**.
-5. Informe `GEMINI_API_KEY` no campo **Name** e a chave gerada no campo **Secret**.
-6. Salve em **Add secret**.
+1. Sign in to [Google AI Studio](https://aistudio.google.com/apikey) and select **Create API key**.
+2. In your GitHub repository, go to **Settings → Secrets and variables → Actions**.
+3. Select **New repository secret**.
+4. Enter `GEMINI_API_KEY` under **Name** and paste the API key under **Secret**.
+5. Select **Add secret**.
 
-As secrets são específicas de cada repositório; configure-as novamente quando copiar o projeto. Nunca cole a chave no código ou no README.
+Repeat this step for each repository that uses the workflow. Keep the key out of source files, documentation, and PR comments.
 
-### 3. Criar o token para abertura automática das PRs
+### 3. Choose how to open pull requests
 
-Acesse [Fine-grained personal access tokens](https://github.com/settings/personal-access-tokens/new) e crie um token com escopo mínimo:
+If you open PRs manually, [continue to step 4](#4-define-your-architecture-guidelines). The review workflow uses the built-in `GITHUB_TOKEN` to post comments.
 
-| Campo | Configuração sugerida |
+For automatic PR creation, [create a fine-grained personal access token](https://github.com/settings/personal-access-tokens/new). The optional workflow uses this token so that opening a PR can trigger the separate review workflow.
+
+| Setting | Suggested value |
 | --- | --- |
 | Token name | `AI Development Orchestrator` |
-| Expiration | 90 dias (ou menos, conforme preferência) |
-| Resource owner | Proprietário do repositório |
+| Expiration | 90 days or less, subject to your organisation's policy |
+| Resource owner | Repository owner |
 | Repository access | Only select repositories |
-| Repositories | Apenas o repositório desejado |
+| Selected repositories | Only the target repository |
 | Contents | Read-only |
 | Pull requests | Read and write |
-| Metadata | Read-only (normalmente automático) |
+| Metadata | Read-only |
 
-Em **Settings → Secrets and variables → Actions**, crie outra repository secret chamada `AUTO_PR_TOKEN` com o token recém-criado.
+Save the token as a second repository secret named `AUTO_PR_TOKEN` under **Settings → Secrets and variables → Actions**. Your organisation may require approval before the token can access the repository.
 
-O PAT permite que a criação da PR dispare o workflow de revisão. O `GITHUB_TOKEN` padrão possui restrições ao encadear execuções de workflows; por isso, o workflow de abertura usa o PAT, enquanto o de revisão usa o `GITHUB_TOKEN` para publicar comentários. A organização pode exigir aprovação do PAT ou impor restrições adicionais.
+### 4. Define your architecture guidelines
 
-Ao final, devem existir duas secrets:
-
-| Secret | Utilização |
-| --- | --- |
-| `GEMINI_API_KEY` | Autenticação na Gemini API. |
-| `AUTO_PR_TOKEN` | Abertura de Pull Requests via GitHub CLI. |
-
-### 4. Definir a arquitetura do projeto
-
-Crie [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e adapte as regras ao seu projeto (camadas, dependências, padrões de código, requisitos de segurança e testes).
+Edit [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) to describe your layers, allowed dependencies, coding conventions, security requirements, and testing expectations. Give Gemini specific rules it can check against a diff. For example, if only the data access layer may query the database, name that layer and its directory.
 
 <details>
-<summary>Exemplo de ARCHITECTURE.md</summary>
+<summary>Example architecture guidelines</summary>
 
 ```markdown
 # Project Architecture
@@ -194,14 +179,23 @@ Replace these generic guidelines with the actual project requirements.
 
 </details>
 
-A revisão utiliza o arquivo presente no commit base da PR, não a versão modificada pela própria PR. Assim, as alterações avaliadas não conseguem redefinir as regras da análise no mesmo processo.
+The workflow reads the document at the PR's base commit. If a PR changes the guidelines, the review still uses the rules in place before those changes.
 
-### 5. Configurar o workflow de revisão
+### 5. Configure the review workflow
 
-Crie [`.github/workflows/gemini-review.yaml`](.github/workflows/gemini-review.yaml). O workflow é acionado por `pull_request_target` nos eventos de abertura, atualização, reabertura e saída do estado de draft.
+Use [`.github/workflows/gemini-review.yaml`](.github/workflows/gemini-review.yaml). The workflow listens for four `pull_request_target` events.
+
+| Event | When the review runs |
+| --- | --- |
+| `opened` | A contributor opens a non-draft PR. |
+| `synchronize` | A push updates the PR's head branch. |
+| `reopened` | A contributor reopens a closed PR. |
+| `ready_for_review` | A contributor marks a draft PR as ready for review. |
+
+The job skips drafts and PRs from forks. A newer run cancels any review still in progress for the same PR.
 
 <details>
-<summary>gemini-review.yaml — código completo</summary>
+<summary>Full review workflow</summary>
 
 ```yaml
 name: Gemini AI Code Review
@@ -458,14 +452,16 @@ jobs:
 
 </details>
 
-A configuração preserva a versão com retry e logs desenvolvida para tratar o timeout da primeira implementação. O identificador de modelo é `gemini-3.1-flash-lite`; confirme sua disponibilidade e os parâmetros de geração na conta do AI Studio antes de executar, pois modelos e cotas podem mudar. Se utilizar outro modelo, confira também a compatibilidade de `thinkingConfig`.
+The template uses `gemini-3.1-flash-lite`. Check that your AI Studio project has access to this model. If you change `GEMINI_MODEL`, verify that the new model supports the generation settings, including `thinkingConfig`.
 
-### 6. Configurar a criação automática das PRs
+### 6. Automate pull request creation (optional)
 
-Crie [`.github/workflows/auto-pr.yaml`](.github/workflows/auto-pr.yaml). Este workflow cria uma PR direcionada para `main` quando recebe um push em uma branch `feature/**`, `fix/**`, `refactor/**` ou `bugfix/**`, caso ainda não exista uma PR aberta para aquela branch.
+To open PRs automatically, configure `AUTO_PR_TOKEN` in [step 3](#3-choose-how-to-open-pull-requests) and save the template below as `.github/workflows/auto-pr.yaml`.
+
+On a push to `feature/**`, `fix/**`, `refactor/**`, or `bugfix/**`, the workflow checks for an open PR from that branch to `main`. If one exists, the workflow exits and the push updates the existing PR. Otherwise, it opens a PR using the branch name as the title.
 
 <details>
-<summary>auto-pr.yaml — código completo</summary>
+<summary>Full auto-PR workflow</summary>
 
 ```yaml
 name: Automatic Pull Request
@@ -525,27 +521,30 @@ jobs:
 
 </details>
 
-Confira **Settings → Actions → General** e habilite a execução de workflows, caso esteja desabilitada.
+Check **Settings → Actions → General** to confirm that the repository allows workflows to run.
 
-### 7. Publicar a configuração inicial na main
+### 7. Publish the configuration
 
-Execute na raiz do projeto, com a branch `main` atualizada. Se a branch estiver protegida, utilize o processo de aprovação existente para instalar os arquivos.
+If you are installing the workflows in another repository, start from an up-to-date `main` branch. Follow your usual approval process if the branch is protected. If direct pushes are allowed, run the following commands from the repository root after preparing the files.
 
 ```powershell
 git switch main
 git pull --ff-only origin main
-git add .github/workflows/auto-pr.yaml .github/workflows/gemini-review.yaml docs/ARCHITECTURE.md
+git add .github/workflows/gemini-review.yaml docs/ARCHITECTURE.md
+# If you created the optional workflow, uncomment the next line.
+# git add .github/workflows/auto-pr.yaml
 git commit -m "feat: configure automated AI code review"
 git push origin main
 ```
 
-Se o arquivo anterior tiver extensão `.yml`, substitua-o em vez de manter os dois arquivos de revisão, para não executar análises duplicadas. A extensão `.yaml` e `.yml` são aceitas pelo GitHub Actions.
+If you already have a `.yml` version of the same workflow, update it or replace it to avoid duplicate runs. GitHub Actions accepts both `.yml` and `.yaml`.
 
-> **Importante:** o workflow de revisão usa `pull_request_target`, portanto a versão do workflow e o documento de arquitetura devem estar disponíveis na branch base. Não adicione checkout ou execução de código não confiável da PR nesse job com acesso a secrets.
+> **Important**  
+> Install the review workflow on the default branch and make sure the architecture document exists on the PR's base branch. The `pull_request_target` job has access to secrets. Never check out or execute PR code in this job.
 
-## Testando a integração
+## Test the integration
 
-### 1. Criar uma branch de teste
+### 1. Create a test branch
 
 ```powershell
 git switch main
@@ -553,7 +552,7 @@ git pull --ff-only origin main
 git switch -c feature/test-ai-review
 ```
 
-Crie um arquivo `test.py` na raiz do projeto (use outro nome se já existir):
+Create `test.py` at the repository root. If that file already exists, choose a different name and adjust the commands below.
 
 ```python
 def calculate_average(numbers):
@@ -573,9 +572,9 @@ def get_user(users, user_id):
     return users[0]
 ```
 
-O exemplo tem problemas intencionais: divisão por zero para uma lista vazia, possibilidade de `IndexError` e retorno de um usuário incorreto quando o ID não é encontrado. Não utilize esse arquivo em produção.
+This example contains three intentional bugs. Calculating an average for an empty list raises `ZeroDivisionError`. Looking up a user in an empty list raises `IndexError`. If the list contains users but none match the requested ID, the function returns the wrong person. Keep this sample out of production.
 
-### 2. Enviar as alterações
+### 2. Push the changes and open a PR
 
 ```powershell
 git add test.py
@@ -583,11 +582,12 @@ git commit -m "test: validate Gemini code review"
 git push -u origin feature/test-ai-review
 ```
 
-### 3. Acompanhar os workflows
+- **Manual PR** — In GitHub, select **Compare & pull request**. Set the base to `main` and the compare branch to `feature/test-ai-review`. Open the PR with **Create pull request**.
+- **Automatic PR** — Check the **Automatic Pull Request** run under **Actions**, then find the new PR under **Pull requests**.
 
-Na aba **Actions**, confira se `Automatic Pull Request` foi executado. Em **Pull requests**, verifique a abertura da PR. Depois, acompanhe `Gemini AI Code Review` na aba **Actions**.
+### 3. Check the review
 
-O resultado esperado nos logs é semelhante a:
+Open **Actions → Gemini AI Code Review**. A successful run should produce logs similar to the following.
 
 ```text
 Retrieving diff for PR #1...
@@ -599,11 +599,11 @@ Publishing review to the pull request...
 Gemini review successfully published.
 ```
 
-A revisão aparecerá na aba **Conversation** da PR. Se desejar testar apenas a revisão (sem a abertura automática), crie manualmente a PR via **Compare & pull request**, com base `main` e compare `feature/test-ai-review`.
+In the PR's **Conversation** tab, look for a **Gemini AI Code Review** comment. Check that the commit SHA matches your latest push. Compare the findings with the three bugs above to see which ones the model caught.
 
-### 4. Testar uma segunda revisão
+### 4. Trigger a second review
 
-Corrija o código de teste, faça um novo commit e push na mesma branch:
+Fix the sample functions, then commit and push to the same branch.
 
 ```powershell
 git add test.py
@@ -611,118 +611,121 @@ git commit -m "fix: handle empty input and missing users"
 git push
 ```
 
-O evento `synchronize` dispara outra revisão na PR existente. Não faça merge do código intencionalmente defeituoso. Após o teste, feche a PR ou remova o arquivo de teste conforme necessário.
+The `synchronize` event triggers another review on the existing PR. Check the new comment for the updated commit SHA. When you finish testing, close the PR without merging the sample or remove the test file before merging.
 
-## Fluxo de desenvolvimento
+## Day-to-day development
 
-1. Crie uma branch para a funcionalidade a partir da `main` atualizada.
-2. Solicite ao ChatGPT a implementação, fornecendo os requisitos e o contexto do repositório.
-3. Aplique e teste as alterações localmente.
-4. Faça commit e push. O GitHub cria a PR (ou mantém a existente).
-5. O Gemini revisa o diff e publica o relatório.
-6. Solicite ao ChatGPT as correções com base no feedback, valide e envie novos commits na mesma branch.
-7. Quando os testes e a revisão humana estiverem satisfatórios, realize o merge manual.
+1. Create a branch from an up-to-date `main`.
+2. Give ChatGPT the requirements, relevant code, and architecture guidelines.
+3. Apply the proposed changes and run your tests locally.
+4. Commit and push. Open a PR if the optional workflow has not already created one.
+5. Read Gemini's comment and verify each finding against the code.
+6. Ask ChatGPT for targeted fixes, test them, and push to the same branch.
+7. Merge manually once the tests pass and the human reviewers are satisfied.
 
-### Integrar o ChatGPT ao repositório (opcional)
+### Give ChatGPT access to the review
 
-Conecte o GitHub ao ChatGPT por meio das configurações de apps/integrações, se disponível na sua conta, e autorize apenas os repositórios necessários. Isso pode facilitar a consulta ao código e ao contexto das PRs. A disponibilidade, o escopo de acesso e os recursos de escrita dependem da integração e das permissões concedidas.
+If your account supports the GitHub integration, connect it in ChatGPT's app settings and grant access only to the repositories you need. Available actions depend on the integration and your permissions.
 
-Se a integração não estiver disponível ou não conseguir ler determinado comentário, compartilhe o diff e o feedback da PR no chat. Este projeto não depende do conector: não há chamadas à OpenAI API, nem execução automática do ChatGPT pelo GitHub Actions. A aplicação do código e o push são realizados pelo desenvolvedor.
+You can also paste the relevant diff, guidelines, and review comment into the chat after removing sensitive information. The workflow does not forward Gemini's feedback to ChatGPT automatically.
 
-Exemplo de prompt para solicitar uma correção:
+Try this prompt when asking for a fix.
 
-> Analise a PR #1 e o relatório Gemini AI Code Review. Use docs/ARCHITECTURE.md como referência. Identifique os problemas confirmados, proponha as menores correções necessárias e inclua testes para os casos de borda. Não altere as regras arquiteturais para contornar a revisão.
+> Review PR #1 and the Gemini AI Code Review comment against `docs/ARCHITECTURE.md`. For each finding, explain whether the code confirms it. Propose the smallest change that fixes each confirmed issue and add tests for edge cases. Keep the architecture rules unchanged.
 
-## Como funciona a revisão
+## What Gemini reviews
 
-### Dados enviados à Gemini API
+The workflow sends two inputs to Gemini.
 
-| Informação | Incluída? |
+| Input | What the model sees |
 | --- | --- |
-| Diff da Pull Request | Sim |
-| `docs/ARCHITECTURE.md` do commit base | Sim |
-| Outros arquivos dentro de `docs/` | Não |
-| Código-fonte completo e dependências | Não |
-| Resultados de testes | Não |
-| Histórico completo de commits | Não |
+| Pull request diff | Changes reported by `gh pr diff`, including any documentation or tests in the diff. |
+| Architecture guidelines | The contents of `docs/ARCHITECTURE.md` at the base commit. |
 
-A saída é um relatório Markdown com resumo, conformidade arquitetural, bugs, segurança, performance, testes, mudanças recomendadas e veredito. O modelo é instruído a retornar `APPROVED`, `CHANGES_REQUIRED` ou `INSUFFICIENT_CONTEXT`. Esses valores são recomendações textuais; não constituem aprovação formal da PR nem um quality gate.
+The workflow does not fetch other files under `docs/`, the complete source tree, dependencies, test results, or commit history as separate inputs.
 
-### Configuração de confiabilidade
+### Read the report
 
-| Parâmetro | Valor configurado |
+The prompt asks for a Markdown report covering the implementation, architecture compliance, critical issues, security, performance, testing, recommended changes, and a final verdict.
+
+| Verdict | How to interpret it |
 | --- | --- |
-| Modelo | `gemini-3.1-flash-lite` |
+| `APPROVED` | Gemini recommends proceeding. Verify the changes and test results before merging. |
+| `CHANGES_REQUIRED` | Gemini identified issues. Check each finding and fix confirmed problems. |
+| `INSUFFICIENT_CONTEXT` | Gemini needs more information. Review the relevant files and assumptions manually. |
+
+The verdict appears in a PR comment. It carries no formal GitHub approval and cannot block a merge by itself. A successful workflow run can still produce `CHANGES_REQUIRED`.
+
+### Review settings
+
+| Setting | Configured value |
+| --- | --- |
+| Model | `gemini-3.1-flash-lite` |
 | Thinking level | `MINIMAL` |
-| Max output tokens | 4096 |
-| Contexto máximo | 120.000 caracteres (não tokens) |
-| Timeout HTTP | 90 segundos por operação de leitura/conexão |
-| Tentativas | Até 3 |
-| Intervalos entre tentativas | 5 e 10 segundos |
-| Timeout do job | 7 minutos |
-| Concorrência | Cancela revisão anterior da mesma PR |
+| Maximum output | 4,096 tokens |
+| Maximum combined input | 120,000 characters of serialised JSON |
+| HTTP timeout | 90 seconds per blocking connection or read operation |
+| Attempts | Up to 3 |
+| Retry delays | 5 seconds, then 10 seconds |
+| Job timeout | 7 minutes |
+| Concurrency | A new run cancels the previous run for the same PR. |
 
-O script trata timeouts e erros HTTP temporários, verifica a presença de resposta e o SHA atual da PR antes de publicar. Um contexto maior do que o limite configurado encerra a execução, em vez de truncar silenciosamente o diff.
+The script retries connection failures, timeouts, and HTTP `429`, `500`, `502`, `503`, and `504` responses. It stops if the input exceeds the character limit or if Gemini returns an empty or incomplete response. Before posting, it checks the latest commit SHA and discards the review if the branch has moved on.
 
 ## Troubleshooting
 
-| Sintoma | O que verificar |
+| Symptom | What to check |
 | --- | --- |
-| `not a git repository` | Execute os comandos dentro da pasta do projeto clonado. |
-| Git solicita nome/e-mail | Configure `user.name` e `user.email`. |
-| `There isn't anything to compare` | Faça uma alteração real na branch; ela precisa ter diferenças em relação à `main`. |
-| Não apareceu uma PR | Confira se `auto-pr.yaml` está no commit enviado, se o nome da branch corresponde aos filtros e se `AUTO_PR_TOKEN` existe. |
-| `0 workflow runs` | Verifique se a PR está aberta, se o workflow está na base correta e se Actions está habilitado. |
-| Job de revisão ignorado | PRs em draft ou originadas de forks não são analisadas por este workflow. |
-| `GEMINI_API_KEY is missing` | Adicione a secret no repositório correto. |
-| HTTP 400 / 404 | Confira o modelo e parâmetros suportados pela API; verifique se `docs/ARCHITECTURE.md` existe na base se a falha vier do GitHub. |
-| HTTP 401 / 403 | Confira a chave, permissões e restrições de acesso. |
-| HTTP 429 | Confira cotas por minuto e por dia no AI Studio; retries não resolvem necessariamente uma cota diária esgotada. |
-| HTTP 5xx / `TimeoutError` | Confira os logs de retry e disponibilidade da API; teste novamente quando apropriado. |
-| `Resource not accessible by integration` | Confira as permissões dos tokens, secrets e políticas do repositório/organização. |
-| Relatório incompleto | Confira `finishReason`, limite de saída e disponibilidade de contexto. |
-| PR criada, mas revisão não disparada | Confira se o token usado para criar a PR foi `AUTO_PR_TOKEN`, não o token padrão. |
+| `not a git repository` | Run Git commands inside the cloned project directory. |
+| Git asks for a name or email | Configure `user.name` and `user.email`. |
+| `There isn't anything to compare` | Check that the branch contains changes relative to `main`. |
+| No PR appeared after a push | Open one manually or verify that you installed `auto-pr.yaml`, used a matching branch prefix, and set `AUTO_PR_TOKEN`. |
+| `0 workflow runs` | Check that Actions is enabled, the review workflow is on the default branch, and an eligible PR event occurred after installation. |
+| Review job skipped | Check whether the PR is a draft or comes from a fork. |
+| `GEMINI_API_KEY is missing` | Add the secret to the repository running the workflow. |
+| HTTP 400 or 404 | For Gemini errors, check the model ID and supported parameters. For a GitHub 404, check the path and case of `docs/ARCHITECTURE.md` at the base commit. |
+| HTTP 401 or 403 | Check the credentials, token permissions, and access restrictions for the service that returned the error. |
+| HTTP 429 | Check per-minute and daily quotas in AI Studio. Short retries cannot restore an exhausted daily quota. |
+| HTTP 5xx or `TimeoutError` | Inspect the retry logs and check API availability before trying again. |
+| `Resource not accessible by integration` | Check token permissions and repository or organisation policies. |
+| Incomplete report | Inspect `finishReason`, the output limit, and the available context. |
+| PR created without a review | Confirm that the auto-PR workflow used `AUTO_PR_TOKEN` and check the PR event and draft status. |
 
-Para solicitar uma nova análise de uma PR já aberta sem alterar o código, execute na branch correspondente:
+If you corrected a secret after a failed run, open that run under **Actions** and select **Re-run jobs**. If you changed the workflow YAML, trigger a new event so the run picks up the updated configuration.
+
+To request another review without changing the code, run these commands on the head branch of an open PR that already contains a real diff.
 
 ```powershell
 git commit --allow-empty -m "test: trigger Gemini review"
 git push
 ```
 
-Use isso apenas quando houver uma PR aberta com alterações reais a revisar. Se você corrigiu somente uma secret e já existe uma execução com erro, também pode usar **Actions → execução → Re-run jobs**. Quando o YAML foi alterado, um novo evento é preferível a reexecutar o run antigo.
+## Security and limitations
 
-## Segurança e limitações
-
-- **Nunca versione API keys, PATs, senhas ou credenciais.** Use GitHub Secrets e adicione apenas as permissões necessárias. Renove ou revogue tokens quando apropriado.
-- O diff e a documentação são enviados ao Google. Na modalidade gratuita, os dados enviados podem ser utilizados para aprimoramento de produtos, conforme os [termos da Gemini API](https://ai.google.dev/gemini-api/terms). Não use código corporativo, dados pessoais ou material confidencial sem autorização e avaliação de privacidade.
-- O workflow com `pull_request_target` não executa código da PR e ignora PRs de forks. Preserve essa separação: execute testes em outro workflow com permissões mínimas e sem acesso às secrets de revisão.
-- O `auto-pr.yaml` roda a partir do conteúdo da branch enviada. Conceda acesso de escrita ao repositório apenas a colaboradores confiáveis, pois workflows com acesso a secrets exigem confiança em quem pode modificá-los.
-- A análise por IA pode ter falsos positivos, deixar problemas passarem e sofrer interferência de conteúdo malicioso no diff. As instruções de sistema ajudam, mas não garantem proteção completa.
-- O relatório é publicado como comentário; o workflow não bloqueia o merge com base no veredito e não executa testes automaticamente.
-- A revisão é limitada ao diff e à arquitetura. Não implica auditoria completa do repositório.
+- **Keep credentials out of Git.** Store keys and tokens in GitHub Actions secrets, grant only the permissions each workflow needs, and rotate or revoke tokens as appropriate.
+- **Check what you send to Google.** The diff and architecture document leave GitHub. Depending on your plan, Google may use submitted data to improve its products. Review the [Gemini API terms](https://ai.google.dev/gemini-api/terms) and obtain authorisation before sending proprietary code, personal data, or confidential material.
+- **Keep the review job separate from tests.** The `pull_request_target` job skips forks and reads the diff as data. Never check out or run untrusted PR code in this job. Run tests in a separate workflow with minimal permissions and no access to the review secrets.
+- **Limit write access.** The optional `auto-pr.yaml` workflow runs from the pushed branch. Only trusted contributors should be able to modify workflows that use repository secrets.
+- **Verify the findings.** Gemini can miss bugs, flag valid code, or follow misleading instructions embedded in a diff. The system prompt reduces this risk but cannot eliminate it.
+- **Review the wider impact.** The workflow comments on the diff and architecture guidelines. It does not run tests, audit the entire repository, enforce a verdict, or merge changes.
 
 ## Roadmap
 
-- [x] Definir integração via GitHub Actions e Gemini API.
-- [x] Preparar workflow de revisão automática com arquitetura da branch base.
-- [x] Adicionar retry, logs detalhados e controle de contexto.
-- [x] Preparar workflow de abertura automática de PRs.
-- [ ] Validar a execução ponta a ponta em cada repositório e confirmar a publicação do relatório.
-- [ ] Ler recursivamente todos os documentos Markdown da pasta `docs/`.
-- [ ] Incluir arquivos completos modificados e dependências relevantes, com orçamento de contexto.
-- [ ] Integrar testes automatizados e verificações arquiteturais determinísticas.
-- [ ] Implementar saída estruturada e quality gate com proteção de branch.
-- [ ] Avaliar integração do ChatGPT para consultar feedback com menor intervenção manual.
+- [x] Connect GitHub Actions to the Gemini API.
+- [x] Review PR diffs against architecture guidelines from the base commit.
+- [x] Add retries, detailed logs, and an input size limit.
+- [x] Provide an optional workflow template for automatic PR creation.
+- [ ] Validate the full workflow and confirm comment delivery in each target repository.
+- [ ] Read Markdown files recursively under `docs/`.
+- [ ] Include complete changed files and relevant dependencies within the context limit.
+- [ ] Add automated tests and deterministic architecture checks.
+- [ ] Produce structured review results and integrate them with branch protection.
+- [ ] Explore ways for ChatGPT to retrieve feedback with fewer manual steps.
 
-## Referências
+## References
 
 - [Google AI Studio](https://aistudio.google.com/)
 - [Gemini API — Generate content](https://ai.google.dev/api/generate-content)
 - [GitHub Actions — Events that trigger workflows](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows)
 - [GitHub — Managing personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 - [GitHub CLI — gh pr create](https://cli.github.com/manual/gh_pr_create)
-
----
-
-Projeto de integração para uso e experimentação em desenvolvimento de software. A configuração deve ser adaptada às regras, permissões e necessidades de cada repositório.
